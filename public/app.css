@@ -1,0 +1,79 @@
+:root {
+  color-scheme: dark;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  background: #101218;
+  color: #e7e4dc;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 14px; max-width: 980px; }
+header, .bar { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
+h1 { margin: 0; font-size: 18px; letter-spacing: 0.04em; }
+header p, .note { margin: 4px 0 0; color: #c6a15a; font-size: 13px; }
+a { color: #e7e4dc; }
+.bar { margin: 12px 0; }
+label { display: flex; gap: 8px; align-items: center; font-size: 13px; color: #b7b1a6; }
+input[type="range"] { accent-color: #e8a317; }
+#listen-state, #audio-pill { font-size: 13px; color: #b7b1a6; }
+#audio-pill.on { color: #3cba7a; }
+.row {
+  display: grid;
+  grid-template-columns: 22px 22px minmax(120px, 1.1fr) 76px minmax(110px, 0.8fr) minmax(100px, 0.7fr) 78px auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 0;
+  border-top: 1px solid #2a303a;
+}
+.n { font-weight: 700; color: #8d93a0; }
+.host, .port, .pass, .sid, button {
+  background: #181c24;
+  color: inherit;
+  border: 1px solid #2f3642;
+  border-radius: 8px;
+  padding: 6px 8px;
+  font: inherit;
+}
+button { cursor: pointer; }
+button.on { background: #e8a317; color: #1a1203; border-color: #e8a317; font-weight: 700; }
+.st { font-size: 12px; color: #9a9386; }
+.st.live { color: #3cba7a; }
+.st.wait { color: #e0a84a; }
+.st.bad { color: #e15b5b; }
+.tracks, .spark, .stats { grid-column: 1 / -1; }
+.tracks { display: flex; gap: 10px; flex-wrap: wrap; }
+.spark { width: 240px; height: 32px; background: #0c0f14; border-radius: 4px; }
+.stats {
+  grid-column: 1 / -1;
+  margin: 0;
+  font: 12px/1.4 ui-monospace, monospace;
+  color: #d5d0c6;
+  white-space: pre-wrap;
+}
+.tr { display: flex; align-items: center; gap: 6px; }
+.meter { width: 10px; height: 36px; background: #0c0f14; border: 1px solid #2a303a; border-radius: 4px; display: flex; align-items: flex-end; overflow: hidden; }
+.meter i { display: block; width: 100%; height: 0; background: #3cba7a; }
+.meter i.hot { background: #e8a317; }
+.meter i.clip { background: #e15b5b; }
+.listen-in { justify-self: start; }
+#banner { color: #e15b5b; }
+@media (max-width: 720px) {
+  .row { grid-template-columns: 22px 22px 1fr 72px; }
+  .pass, .sid, .st, .listen-in, .fs { grid-column: auto; }
+}
+.wall { margin: 12px 0; }
+.wall img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #0c0f14; border-radius: 6px; }
+.layouts { display: inline-flex; gap: 4px; align-items: center; }
+.layouts::before { content: "Ekranlar"; font-size: 13px; color: #b7b1a6; margin-right: 6px; }
+.layouts button { min-width: 34px; }
+.sched { margin: 12px 0; padding: 12px; background: #151922; border-radius: 6px; }
+.sched-head { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.sched-head b { font-size: 16px; }
+#sched-note { color: #b7b1a6; font-size: 13px; flex: 1; }
+.sw { font-size: 13px; }
+.sched table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+.sched th { text-align: left; color: #8d93a0; font-weight: 600; padding: 4px 8px 4px 0; }
+.sched td { padding: 5px 8px 5px 0; border-top: 1px solid #232830; }
+.sched td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+#sched-status { margin: 8px 0 0; font-size: 12px; color: #8d93a0; }
+#sched-status.bad { color: #e0a84a; }
+.slot-title { grid-column: 1 / -1; font-weight: 600; color: #e7e4dc; }
+.slot-title small { font-weight: 400; color: #8d93a0; margin-left: 8px; }

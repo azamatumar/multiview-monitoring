@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>SRT boshqaruv</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>SRT boshqaruv</h1>
+      <p>Faqat caller. Video server ekranida. Bu yerda devorning surati sekundiga bir marta yangilanadi.</p>
+    </div>
+    <a id="open-url" href="/">http://192.168.0.181:8787</a>
+  </header>
+  <div class="bar">
+    <label>Ovoz <input id="volume" type="range" min="0" max="100" value="70"> <b id="volume-val">70</b></label>
+    <span id="listen-state">Kuzatuv yoqilmagan</span>
+    <span class="layouts" id="layouts" role="group" aria-label="Ekranlar soni">
+      <button type="button" data-layout="2">2</button>
+      <button type="button" data-layout="4">4</button>
+      <button type="button" data-layout="6">6</button>
+      <button type="button" data-layout="8">8</button>
+    </span>
+    <button type="button" id="multi">Grid</button>
+    <span id="audio-pill">Dinamik</span>
+  </div>
+  <figure class="wall"><img id="wall" alt="Devor ekranining jonli surati" width="1280" height="720"></figure>
+  <section class="sched" id="sched">
+    <div class="sched-head">
+      <b id="sched-date"></b>
+      <span id="sched-note"></span>
+      <label class="sw"><input type="checkbox" id="sched-auto"> Jadval bo'yicha avtomatik</label>
+      <label class="sw">Caller porti
+        <select id="sched-offset"><option value="1">jadvaldagi + 1</option><option value="0">jadvaldagi</option></select>
+      </label>
+      <button type="button" id="sched-refresh">Jadvalni yangilash</button>
+    </div>
+    <table id="sched-table" hidden>
+      <thead><tr><th>Vaqt</th><th>O'yin</th><th>Tur</th><th>Jadval porti</th><th>Manba</th><th>Ekran</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p id="sched-status"></p>
+  </section>
+  <template id="slot-row">
+    <span class="n"></span>
+    <input class="en" type="checkbox" aria-label="Video yoqish">
+    <input class="host" aria-label="IP" spellcheck="false" autocomplete="off">
+    <input class="port" aria-label="Port" type="number" min="1" max="65535">
+    <input class="pass" type="password" placeholder="Passphrase" aria-label="Passphrase" autocomplete="off" spellcheck="false">
+    <input class="sid" placeholder="Stream ID" aria-label="Stream ID" autocomplete="off" spellcheck="false">
+    <span class="st"></span>
+    <button type="button" class="listen-in">Eshitish</button>
+    <button type="button" class="fs">To'liq</button>
+    <div class="tracks"></div>
+    <canvas class="spark" width="240" height="32"></canvas>
+    <pre class="stats"></pre>
+  </template>
+  <div id="rows"></div>
+  <p class="note">Har kirishdagi «Eshitish» shu manbaning barcha treklarini dinamikka beradi. T1–T4 faqat o‘sha trekni eshitadi. Qayta bosish ovozni o‘chiradi.</p>
+  <p id="banner" hidden></p>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{
+  "name": "srt-multiview",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local SRT caller multiview. Decode to the server screen only. No transcode, no distribute.",
+  "scripts": {
+    "start": "node server/index.js",
+    "check": "node server/check.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "jpeg-js": "^0.4.4"
+  }
+}
