@@ -215,9 +215,11 @@ function scaleS16(buf, gain) {
 // `wanted`, when given, is asked before a frame is assembled; answering false discards the
 // bytes without copying them. Frames are handed out from a ring of three buffers, so a frame
 // stays valid until two newer ones have arrived and nothing is allocated per frame.
-export function readFrames(stream, frameBytes, onFrame, wanted) {
+export function readFrames(stream, frameBytes, onFrame, wanted, opts) {
   if (frameBytes < 1) return;
-  const ring = [null, null, null];
+  // `all` hands over every frame (for paced playout); the default keeps only the newest.
+  const all = Boolean(opts && opts.all);
+  const ring = new Array((opts && opts.ring) || 3).fill(null);
   let turn = 0;
   const chunks = [];
   let buffered = 0;
@@ -226,41 +228,44 @@ export function readFrames(stream, frameBytes, onFrame, wanted) {
     if (!chunk.length) return;
     chunks.push(chunk);
     buffered += chunk.length;
-    const count = Math.floor(buffered / frameBytes);
-    if (count < 1) return;
-    const skip = Boolean(wanted) && !wanted();
-    let drop = (skip ? count : count - 1) * frameBytes;
-    buffered -= drop;
-    while (drop > 0) {
-      const avail = chunks[0].length - offset;
-      if (avail <= drop) {
-        drop -= avail;
-        chunks.shift();
-        offset = 0;
-      } else {
-        offset += drop;
-        drop = 0;
+    for (;;) {
+      const count = Math.floor(buffered / frameBytes);
+      if (count < 1) return;
+      const skip = Boolean(wanted) && !wanted();
+      let drop = skip ? count * frameBytes : all ? 0 : (count - 1) * frameBytes;
+      buffered -= drop;
+      while (drop > 0) {
+        const avail = chunks[0].length - offset;
+        if (avail <= drop) {
+          drop -= avail;
+          chunks.shift();
+          offset = 0;
+        } else {
+          offset += drop;
+          drop = 0;
+        }
       }
-    }
-    if (skip) return;
-    const frame = ring[turn] || (ring[turn] = Buffer.allocUnsafe(frameBytes));
-    turn = (turn + 1) % ring.length;
-    let filled = 0;
-    while (filled < frameBytes) {
-      const head = chunks[0];
-      const avail = head.length - offset;
-      const take = avail < frameBytes - filled ? avail : frameBytes - filled;
-      head.copy(frame, filled, offset, offset + take);
-      filled += take;
-      buffered -= take;
-      if (take === avail) {
-        chunks.shift();
-        offset = 0;
-      } else {
-        offset += take;
+      if (skip) return;
+      const frame = ring[turn] || (ring[turn] = Buffer.allocUnsafe(frameBytes));
+      turn = (turn + 1) % ring.length;
+      let filled = 0;
+      while (filled < frameBytes) {
+        const head = chunks[0];
+        const avail = head.length - offset;
+        const take = avail < frameBytes - filled ? avail : frameBytes - filled;
+        head.copy(frame, filled, offset, offset + take);
+        filled += take;
+        buffered -= take;
+        if (take === avail) {
+          chunks.shift();
+          offset = 0;
+        } else {
+          offset += take;
+        }
       }
+      onFrame(frame, all ? 1 : count);
+      if (!all) return;
     }
-    onFrame(frame, count);
   });
 }
 
@@ -304,6 +309,8 @@ export function createEngine({ dataDir, width, height, alsaDevice, ffmpegPath })
       frameSeq: 0,
       frameW: 0,
       frameH: 0,
+      videoQ: [],
+      bigQ: [],
       levels: emptyLevels(),
       holds: emptyLevels(),
       levelsLR: [0, 0, 0, 0, 0, 0, 0, 0],
@@ -448,6 +455,92 @@ export function createEngine({ dataDir, width, height, alsaDevice, ffmpegPath })
     if (frameHook) frameHook();
   }
 
+  // ---- paced playout ----------------------------------------------------------------
+  // Decoded frames arrive unevenly (measured: 24-73 ms apart for a 25 fps picture), and
+  // showing each one the moment it lands makes motion look fast-then-slow. Frames wait in
+  // a short queue and are put on screen on a steady clock instead; all sources flip on
+  // the same beat, so the wall is repainted once per beat.
+  const paceStart = Date.now();
+  let paceTimer = null;
+
+  function notePace(state, key) {
+    const now = Date.now();
+    const last = state[`${key}At`];
+    if (last) {
+      const gap = now - last;
+      if (gap < 90) state[`${key}Ema`] = state[`${key}Ema`] ? state[`${key}Ema`] * 0.95 + gap * 0.05 : gap;
+    }
+    state[`${key}At`] = now;
+  }
+
+  function resetPace(state) {
+    state.videoQ = [];
+    state.bigQ = [];
+    state.vPrimed = false;
+    state.bPrimed = false;
+  }
+
+  // One step of a queue on its beat. Returns the frame to show now, or null.
+  function paceStep(state, queue, key, fpsSetting, elapsed) {
+    const primedKey = `${key}Primed`;
+    if (!queue.length && !state[primedKey]) return null;
+    const period = fpsSetting > 0 ? 1000 / fpsSetting : state[`${key}Ema`] > 30 ? 40 : 20;
+    const beat = Math.floor(elapsed / period);
+    if (beat === state[`${key}Beat`]) return null;
+    state[`${key}Beat`] = beat;
+    if (!state[primedKey]) {
+      if (queue.length < 2) return null; // build one frame of reserve first
+      state[primedKey] = true;
+    }
+    if (!queue.length) {
+      state[primedKey] = false; // ran dry: hold the last picture and rebuild the reserve
+      paceStat(state).dry += 1;
+      return null;
+    }
+    const stat = paceStat(state);
+    const now = Date.now();
+    if (state.shownAt) {
+      const gap = now - state.shownAt;
+      if (gap < stat.min) stat.min = gap;
+      if (gap > stat.max) stat.max = gap;
+    }
+    state.shownAt = now;
+    stat.shown += 1;
+    return queue.shift();
+  }
+
+  function paceStat(state) {
+    const now = Date.now();
+    if (!state.paceWin || now - state.paceWin.since >= 5000) {
+      if (state.paceWin) state.pace = state.paceWin;
+      state.paceWin = { since: now, shown: 0, min: 9999, max: 0, dry: 0, drop: 0 };
+    }
+    return state.paceWin;
+  }
+
+  function paceTick() {
+    const elapsed = Date.now() - paceStart;
+    let changed = false;
+    if (config.fullscreen) {
+      const state = rt.get(config.fullscreen);
+      const frame = state ? paceStep(state, state.bigQ, "b", fullFps, elapsed) : null;
+      if (frame) {
+        state.bigFrame = frame;
+        state.bigReady = true;
+        changed = true;
+      }
+    } else {
+      for (const state of rt.values()) {
+        const frame = paceStep(state, state.videoQ, "v", gridFps, elapsed);
+        if (frame) {
+          state.frame = frame;
+          changed = true;
+        }
+      }
+    }
+    if (changed && frameHook) frameHook();
+  }
+
   function stopHelper() {
     if (helperTimer) clearTimeout(helperTimer);
     helperTimer = null;
@@ -460,6 +553,8 @@ export function createEngine({ dataDir, width, height, alsaDevice, ffmpegPath })
       state.bigReady = false;
       state.bigSharp = false;
       state.bigFrame = null;
+      state.bigQ = [];
+      state.bPrimed = false;
     }
   }
 
@@ -485,11 +580,14 @@ export function createEngine({ dataDir, width, height, alsaDevice, ffmpegPath })
       state.bigSeq = (state.bigSeq || 0) + count;
       frame.seq = state.bigSeq;
       frame.srcFps = state.srcFps || 0;
-      state.bigFrame = frame;
-      state.bigReady = true;
       state.bigSharp = true;
-      if (frameHook) frameHook();
-    });
+      notePace(state, "b");
+      state.bigQ.push(frame);
+      if (state.bigQ.length > 4) {
+        state.bigQ.shift();
+        paceStat(state).drop += 1;
+      }
+    }, null, { all: true, ring: 8 });
     proc.on("error", () => {});
     proc.on("exit", () => {
       if (helper !== me) return;
@@ -616,6 +714,7 @@ export function createEngine({ dataDir, width, height, alsaDevice, ffmpegPath })
     }
     state.queues = freshQueues();
     state.queued = emptyLevels();
+    resetPace(state);
   }
 
   function noteStreamLine(state, line) {
@@ -669,9 +768,21 @@ export function createEngine({ dataDir, width, height, alsaDevice, ffmpegPath })
       state.frameSeq += count;
       frame.seq = state.frameSeq;
       frame.srcFps = state.srcFps || 0;
-      state.frame = frame;
       state.videoQueued = 1;
-      if (config.fullscreen === id && !state.bigSharp) softBig(state, frame, count);
+      if (config.fullscreen) {
+        state.videoQ = [];
+        state.vPrimed = false;
+        state.frame = frame;
+        if (config.fullscreen === id && !state.bigSharp) softBig(state, frame, count);
+      } else {
+        notePace(state, "v");
+        if (!state.frame) state.frame = frame;
+        state.videoQ.push(frame);
+        if (state.videoQ.length > 4) {
+          state.videoQ.shift();
+          paceStat(state).drop += 1;
+        }
+      }
       state.hwFails = 0;
       if (!state.firstFrameMs) {
         state.firstFrameMs = Date.now() - state.startedAt;
@@ -691,7 +802,7 @@ export function createEngine({ dataDir, width, height, alsaDevice, ffmpegPath })
       if (now - (state.thumbAt || 0) < 100) return false;
       state.thumbAt = now;
       return true;
-    });
+    }, { all: true, ring: 8 });
     const lrScratch = [0, 0];
     state.pcmPhase = [0, 0, 0, 0];
     tracks.forEach((channels, index) => {
@@ -1120,6 +1231,7 @@ export function createEngine({ dataDir, width, height, alsaDevice, ffmpegPath })
     return {
       id: slot.id,
       name: slot.name,
+      pace: state.pace ? { shown: state.pace.shown, minMs: state.pace.min, maxMs: state.pace.max, dry: state.pace.dry, drop: state.pace.drop } : null,
       match: (() => {
         const item = planFor(slot);
         return item ? { time: item.current.time, round: item.current.round, listenPort: item.listenPort } : null;
@@ -1164,11 +1276,13 @@ export function createEngine({ dataDir, width, height, alsaDevice, ffmpegPath })
         tapOn = fs.existsSync("/tmp/srt-audio-tap");
         pumpAudio();
       }, 10);
+      paceTimer = setInterval(paceTick, 5);
       reconcile();
       console.log(`Caller-only monitor. Transcode yo'q. Tarqatish yo'q. http://${ip}:${process.env.PORT || 8787}`);
     },
     stop() {
       if (pumpTimer) clearInterval(pumpTimer);
+      if (paceTimer) clearInterval(paceTimer);
       stopHelper();
       for (const id of rt.keys()) killProc(id);
       if (aplay) {
