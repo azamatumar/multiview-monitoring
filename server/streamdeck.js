@@ -699,7 +699,8 @@ export function startStreamDeck({ engine, hostDev }) {
       const slot = state.slots.find((item) => item.id === key.slot);
       if (!slot || !slot.enabled) return;
       if (state.monitorSlot !== key.slot) {
-        const next = { monitorSlot: key.slot, monitorTrack: state.monitorTrack || 0 };
+        const track = state.monitorSlot ? state.monitorTrack || 0 : ui.last?.monitorTrack || 0;
+        const next = { monitorSlot: key.slot, monitorTrack: track };
         if (state.fullscreen && state.fullscreen !== key.slot) next.fullscreen = key.slot;
         engine.updateSettings(next);
         return;
@@ -791,19 +792,27 @@ export function startStreamDeck({ engine, hostDev }) {
       const down = states[i];
       const was = deck.down[i];
       deck.down[i] = down;
-      if (down && !was && (keys[i]?.action === "slot" || keys[i]?.action === "jim")) {
-        deck.held[i] = false;
-        clearTimeout(deck.holdTimers[i]);
-        deck.holdTimers[i] = setTimeout(() => {
-          if (current !== deck || !deck.down[i]) return;
-          deck.held[i] = true;
-          hold(keys[i]);
-        }, 1500);
+      if (down && !was) {
+        deck.downAt[i] = Date.now();
+        if (keys[i]?.action === "slot" || keys[i]?.action === "jim") {
+          deck.held[i] = false;
+          clearTimeout(deck.holdTimers[i]);
+          // Layout (JIM) answers after 0.8 s; switching a source off needs a deliberate 1.5 s.
+          deck.holdTimers[i] = setTimeout(() => {
+            if (current !== deck || !deck.down[i]) return;
+            deck.held[i] = true;
+            hold(keys[i]);
+          }, keys[i].action === "jim" ? 800 : 1500);
+        }
       }
       if (!down && was) {
         clearTimeout(deck.holdTimers[i]);
+        const pressed = Date.now() - (deck.downAt[i] || 0);
+        const holdable = keys[i]?.action === "slot" || keys[i]?.action === "jim";
         if (deck.held[i]) deck.held[i] = false;
-        else act(keys[i]);
+        else if (holdable && pressed > 450) {
+          /* an abandoned hold: do nothing */
+        } else act(keys[i]);
       }
     }
   }
@@ -883,7 +892,7 @@ export function startStreamDeck({ engine, hostDev }) {
       console.error(`Stream Deck ochilmadi (${found.path}): ${err.message}`);
       return;
     }
-    current = { ...found, fd, down: new Array(found.model.keys).fill(false), held: new Array(found.model.keys).fill(false), holdTimers: [], shown: [], pngAt: [], cleared: false, keys: [] };
+    current = { ...found, fd, down: new Array(found.model.keys).fill(false), held: new Array(found.model.keys).fill(false), holdTimers: [], downAt: [], shown: [], pngAt: [], cleared: false, keys: [] };
     ui.view = "home";
     ui.slot = null;
     ui.more = 0;

@@ -1156,9 +1156,7 @@ export function createEngine({ dataDir, width, height, alsaDevice, ffmpegPath })
       hw = detectHw();
       console.log(hw ? `Dekod: Intel GPU (VAAPI ${VAAPI_DEVICE})` : "Dekod: CPU");
       load();
-      config.monitorSlot = "1";
-      config.monitorTrack = 1;
-      // The volume the operator last set is kept across restarts.
+      // The source, track and volume the operator last chose are kept across restarts.
       for (const slot of config.slots) slot.latency = 120;
       save();
       unmuteMixer();
