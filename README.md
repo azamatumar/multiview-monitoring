@@ -70,6 +70,7 @@ Dastur Google Sheets jadvalini har 5 daqiqada CSV qilib o'qiydi. Ustunlar: tur, 
 | 1–8, 1.5 soniya ushlab turish | manbani yoqish yoki o'chirish |
 | T1–T4 | shu trekni yakka eshitish; yana bosilsa hamma treklar |
 | − / + | ovoz, 5% qadam |
+| −, 0.8 soniya ushlab turish | ekranni qoraytirish; istalgan tugma qayta yoqadi |
 | JIM | ovozni o'chirish; yana bosilsa qaytarish |
 | JIM, 0.8 soniya ushlab turish | layoutni 2 → 4 → 6 → 8 almashtirish |
 

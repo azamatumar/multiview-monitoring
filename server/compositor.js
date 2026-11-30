@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { screen as backlight } from "./screen.js";
 import { drawText, drawTextCenter, drawTextRight, measure } from "./text.js";
 
 // Colours are BGR, the framebuffer's byte order.
@@ -429,12 +430,7 @@ export function createCompositor({ device, width, height, stride }) {
     } catch {
       /* console blank is optional */
     }
-    try {
-      const max = fs.readFileSync("/backlight/max_brightness", "utf8").trim();
-      fs.writeFileSync("/backlight/brightness", `${max}\n`);
-    } catch {
-      /* backlight sysfs may be absent */
-    }
+    backlight.keepLit();
   }
 
   function safePresent() {

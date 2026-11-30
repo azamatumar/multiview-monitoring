@@ -1,4 +1,5 @@
 // Elgato Stream Deck over hidraw. No keyboard required.
+import { screen } from "./screen.js";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
@@ -764,8 +765,14 @@ export function startStreamDeck({ engine, hostDev }) {
     }
   }
 
+  const holdable = (key) => key?.action === "slot" || key?.action === "jim" || (key?.action === "vol" && key.delta < 0);
+
   // Holding a source key for one second switches that source on or off.
   function hold(key) {
+    if (key.action === "vol") {
+      screen.setDark(true); // holding "minus" switches the wall dark; any key wakes it
+      return;
+    }
     if (key.action === "jim") {
       const steps = [2, 4, 6, 8];
       const now = Number(snapshot().layout);
@@ -794,7 +801,14 @@ export function startStreamDeck({ engine, hostDev }) {
       deck.down[i] = down;
       if (down && !was) {
         deck.downAt[i] = Date.now();
-        if (keys[i]?.action === "slot" || keys[i]?.action === "jim") {
+        if (screen.dark) {
+          // The first press only wakes the wall; it must not also act.
+          screen.setDark(false);
+          deck.held[i] = true;
+          clearTimeout(deck.holdTimers[i]);
+          continue;
+        }
+        if (holdable(keys[i])) {
           deck.held[i] = false;
           clearTimeout(deck.holdTimers[i]);
           // Layout (JIM) answers after 0.8 s; switching a source off needs a deliberate 1.5 s.
@@ -802,15 +816,14 @@ export function startStreamDeck({ engine, hostDev }) {
             if (current !== deck || !deck.down[i]) return;
             deck.held[i] = true;
             hold(keys[i]);
-          }, keys[i].action === "jim" ? 800 : 1500);
+          }, keys[i].action === "slot" ? 1500 : 800);
         }
       }
       if (!down && was) {
         clearTimeout(deck.holdTimers[i]);
         const pressed = Date.now() - (deck.downAt[i] || 0);
-        const holdable = keys[i]?.action === "slot" || keys[i]?.action === "jim";
         if (deck.held[i]) deck.held[i] = false;
-        else if (holdable && pressed > 450) {
+        else if (holdable(keys[i]) && pressed > 450) {
           /* an abandoned hold: do nothing */
         } else act(keys[i]);
       }
