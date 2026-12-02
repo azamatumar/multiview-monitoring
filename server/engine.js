@@ -1012,8 +1012,83 @@ export function createEngine({ dataDir, width, height, alsaDevice, ffmpegPath })
   let fadeIn = false;
   let audioSource = "";
 
+  // ---- keeping the player's queue short ------------------------------------------------
+  // Sound is handed over by the wall clock, but the sound card runs on its own crystal
+  // (measured: 47996 Hz, not 48000). Uncorrected, the difference piles up in the pipe to
+  // the player - seconds per day - and every volume or source change is heard that much
+  // later. The card's own play position is read once a second, and single samples are
+  // dropped or repeated so the queue stays near QUEUE_TARGET ms.
+  const QUEUE_TARGET = 110;
+  const hwMatch = /hw:(\d+)(?:,(\d+))?/.exec(alsaDevice || "");
+  const hwStatus = hwMatch ? `/proc/asound/card${hwMatch[1]}/pcm${hwMatch[2] || 0}p/sub0/status` : "";
+  let fedFrames = 0; // sample frames handed to the player since it was opened
+  let lastHw = -1;
+  let syncAt = 0;
+  let queueMs = -1; // sound waiting between this process and the loudspeaker
+  let trim = 0; // share of sample frames to drop (+) or repeat (-)
+  let trimAcc = 0;
+
+  function resetQueueSync() {
+    fedFrames = 0;
+    lastHw = -1;
+    queueMs = -1;
+    trim = 0;
+    trimAcc = 0;
+  }
+
+  function syncQueue(now) {
+    if (!hwStatus || now - syncAt < 1000) return;
+    syncAt = now;
+    let hw = -1;
+    try {
+      const text = fs.readFileSync(hwStatus, "utf8");
+      if (/state:\s*RUNNING/.test(text)) hw = Number(/hw_ptr\s*:\s*(\d+)/.exec(text)?.[1] ?? -1);
+    } catch {
+      /* not an ALSA hardware device: no correction */
+    }
+    if (hw < 0) return;
+    let queued = (fedFrames - hw) / 48;
+    if (hw < lastHw || queued < -50 || queued > 2000) {
+      // The player restarted its count (after an underrun): take the queue as nominal.
+      fedFrames = hw + QUEUE_TARGET * 48;
+      queued = QUEUE_TARGET;
+      queueMs = queued;
+    }
+    lastHw = hw;
+    queueMs = queueMs < 0 ? queued : queueMs * 0.7 + queued * 0.3;
+    if (queueMs > 300) {
+      // Far too much waiting (a stall): stop handing sound over until it has played out.
+      const excess = queueMs - QUEUE_TARGET;
+      fedUntil += excess;
+      syncAt = now + excess; // measure again only once that has drained
+      queueMs = -1;
+      trim = 0;
+      return;
+    }
+    // At most one sample frame per 20 ms block is dropped or repeated (0.1%).
+    trim = Math.max(-0.001, Math.min(0.001, (queueMs - QUEUE_TARGET) / 20000));
+  }
+
+  // Drops or repeats one sample frame now and then; far too little to hear.
+  function trimmed(buf) {
+    trimAcc += (buf.length / 4) * trim;
+    if (trimAcc >= 1 && buf.length > 16) {
+      trimAcc -= 1;
+      const cut = (buf.length >> 3) << 2;
+      return Buffer.concat([buf.subarray(0, cut), buf.subarray(cut + 4)]);
+    }
+    if (trimAcc <= -1 && buf.length > 16) {
+      trimAcc += 1;
+      const cut = (buf.length >> 3) << 2;
+      return Buffer.concat([buf.subarray(0, cut + 4), buf.subarray(cut)]);
+    }
+    return buf;
+  }
+
   function writeAudio(buf) {
-    aplay.stdin.write(buf);
+    const out = trimmed(buf);
+    aplay.stdin.write(out);
+    fedFrames += out.length / 4;
     fedUntil += buf.length * MS_PER_BYTE;
     lastL = buf.readInt16LE(buf.length - 4);
     lastR = buf.readInt16LE(buf.length - 2);
@@ -1051,11 +1126,13 @@ export function createEngine({ dataDir, width, height, alsaDevice, ffmpegPath })
       fedUntil = 0;
       lastL = 0;
       lastR = 0;
+      resetQueueSync();
       // 40 ms of head start that the clock below does not count: it is the reserve that
       // carries the sound across a moment when this process is busy.
       if (aplay?.stdin?.writable) {
         aplay.stdin.write(SILENCE);
         aplay.stdin.write(SILENCE);
+        fedFrames += SILENCE.length / 2;
       }
     }
     if (!audioOk || !aplay?.stdin?.writable) return;
@@ -1063,6 +1140,7 @@ export function createEngine({ dataDir, width, height, alsaDevice, ffmpegPath })
     // After a long stall start over; a short one is made up below so the device's own
     // buffer is never drawn down (resetting here is what used to cause underruns).
     if (fedUntil < now - 400) fedUntil = now;
+    syncQueue(now);
     const key = config.monitorSlot ? `${config.monitorSlot}/${config.monitorTrack}` : "";
     if (key !== audioSource) {
       audioSource = key;
@@ -1071,9 +1149,13 @@ export function createEngine({ dataDir, width, height, alsaDevice, ffmpegPath })
       fadeIn = true;
     }
     if (key && !audioPrimed && hasPrebuffer()) audioPrimed = true;
-    const gain = config.volume;
+    // The ear hears loudness roughly logarithmically, so the fader is not used as a plain
+    // multiplier (10% would still be loud, -20 dB): 50% is -15 dB, 10% is -50 dB.
+    const gain = Math.pow(config.volume, 2.5);
     // Real sound, at most 80 ms ahead of the clock so switching stays quick.
-    while (key && audioPrimed && gain > 0.001 && fedUntil - now < 80) {
+    // At zero volume the source is still played out (as silence), so that turning the
+    // volume back up does not start with sound that waited in the queue.
+    while (key && audioPrimed && fedUntil - now < 80) {
       const frame = nextFrame();
       if (!frame) break;
       let out = scaleS16(frame, gain);
@@ -1337,6 +1419,8 @@ export function createEngine({ dataDir, width, height, alsaDevice, ffmpegPath })
         monitorTrack: config.monitorTrack,
         fullscreen: config.fullscreen,
         volume: config.volume,
+        audioQueueMs: Math.round(queueMs),
+        audioTrim: Math.round(trim * 1e5) / 1e5,
         audioUnderruns,
         policy: { callerOnly: true, transcode: false, distribute: false },
         schedule: scheduleView(),
